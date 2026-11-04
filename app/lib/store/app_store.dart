@@ -88,7 +88,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void _fillMissingSuggestions() {
-    for (final t in tasks.where((t) => t.suggestions.isEmpty)) {
+    for (final t in tasks.where((t) => t.suggestions.isEmpty && !t.isCompleted)) {
       ai.generateSuggestions(t).then((s) {
         if (tasks.contains(t)) updateTask(t, (x) => x.suggestions = s);
       }).catchError((_) {});
@@ -111,6 +111,12 @@ class AppStore extends ChangeNotifier {
       seed('ブログのアイキャッチ画像を作る', BrainType.rightBrain, Priority.futsuu, 1),
       seed('経費精算をやる', BrainType.leftBrain, Priority.gekiomo, 0),
       seed('新アプリのアイデアをラフに描く', BrainType.rightBrain, Priority.karui, 4),
+      seed('ゴミ出しの準備', BrainType.zatsumu, Priority.karui, 0),
+      seed('洗濯物を畳む', BrainType.zatsumu, Priority.futsuu, 1),
+      // 完了タブのデモ用（プロトタイプのシードと対応）
+      seed('郵便物を出す', BrainType.zatsumu, Priority.karui, -1)
+        ..progress = 100
+        ..completedAt = now,
     ];
   }
 
@@ -153,16 +159,36 @@ class AppStore extends ChangeNotifier {
     return null;
   }
 
-  /// 完了 = 削除（仕様 §2.3: 履歴は残さない）
+  /// 完了 = 完了タブへ保管（v1.6 で変更。v1.5 までは削除だった。仕様 §2.3）。
+  /// 一覧・ブリーフィングからは消えるが、完了タブから「↩ 戻す」で復帰できる。
   void completeTask(String id) => _mutate(() {
-        tasks.removeWhere((t) => t.id == id);
+        final t = taskById(id);
+        if (t != null) t.completedAt = DateTime.now();
       });
 
-  void deleteTask(String id) => completeTask(id);
+  /// 完了タブから未完了に復帰（v1.6）
+  void restoreTask(String id) => _mutate(() {
+        taskById(id)?.completedAt = null;
+      });
+
+  /// 削除 = 完全に消す（完了とは別の操作）
+  void deleteTask(String id) => _mutate(() {
+        tasks.removeWhere((t) => t.id == id);
+      });
 
   void updateTask(Task task, void Function(Task) fn) => _mutate(() => fn(task));
 
   /* ---------- 並び・抽出 ---------- */
+
+  /// 未完了タスク（v1.6: 一覧・ブリーフィング・相談はこちらを使う）
+  List<Task> activeTasks() => tasks.where((t) => !t.isCompleted).toList();
+
+  /// 完了タスク（完了が新しい順、v1.6 完了タブ用）
+  List<Task> completedTasks() {
+    final list = tasks.where((t) => t.isCompleted).toList();
+    list.sort((a, b) => b.completedAt!.compareTo(a.completedAt!));
+    return list;
+  }
 
   /// 軽い順（軽い→激重）。同じ重さなら期限が近い順。
   /// 一番軽いものから始めるとエンジンがかかる、という着手優先の並び（v1.3）。
@@ -177,24 +203,24 @@ class AppStore extends ChangeNotifier {
   }
 
   List<Task> byBrain(BrainType brain) =>
-      sorted(tasks.where((t) => t.brainType == brain));
+      sorted(activeTasks().where((t) => t.brainType == brain));
 
   /// ブリーフィング「今日はこの3つだけ」（仕様 §2.5）
-  /// 選定は緊急度スコア、表示は軽い順（v1.3）
+  /// 選定は緊急度スコア、表示は軽い順（v1.3）。完了タスクは対象外（v1.6）
   List<Task> briefingPick() {
-    final list = [...tasks];
+    final list = activeTasks();
     list.sort((a, b) => b.briefingScore.compareTo(a.briefingScore));
     return sorted(list.take(3).toList());
   }
 
   /// ブリーフィング文面。未生成なら null を返しつつ裏で生成を開始する。
+  /// v1.6: 「軽め→重め→応援」の3部構成のため、選抜3件ではなく全未完了タスクを渡す。
   String? briefingText() {
-    final picked = briefingPick();
-    if (picked.isEmpty) return '今日のタスクはありません。ゆっくりどうぞ ☕';
+    if (activeTasks().isEmpty) return '今日のタスクはありません。ゆっくりどうぞ ☕';
     if (_briefingText != null) return _briefingText;
     if (!_briefingLoading) {
       _briefingLoading = true;
-      ai.briefingMessage(picked, settings.tone).then((msg) {
+      ai.briefingMessage(sorted(activeTasks()), settings.tone).then((msg) {
         _briefingText = msg;
         _briefingLoading = false;
         notifyListeners();
@@ -220,7 +246,7 @@ class AppStore extends ChangeNotifier {
     _persist();
     notifyListeners();
     try {
-      final reply = await ai.consult(sorted(tasks), settings.tone, text);
+      final reply = await ai.consult(sorted(activeTasks()), settings.tone, text);
       consult.add(ChatMessage(role: 'ai', text: reply));
     } finally {
       consultTyping = false;
@@ -272,8 +298,10 @@ class AppStore extends ChangeNotifier {
   /* ---------- インポート / エクスポート（仕様 §2.4） ---------- */
 
   /// エクスポートJSONの形式バージョン（仕様 §2.4）。
-  /// v2: progress（0-100%）追加。v1（〜アプリv1.3.0）のインポートは可（progress=0補完）。
-  static const exportFormatVersion = 2;
+  /// v2: progress（0-100%）追加。
+  /// v3: brainType に zatsumu（雑務）、completedAt（完了日時）追加。完了タスクも含めてエクスポート。
+  /// 旧バージョン（v1/v2）のインポートは可（欠けたフィールドはデフォルト補完）。
+  static const exportFormatVersion = 3;
 
   String exportJson() => const JsonEncoder.withIndent('  ').convert({
         'format': 'adht-tasks',

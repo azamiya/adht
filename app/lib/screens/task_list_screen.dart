@@ -5,9 +5,11 @@ import '../store/app_store.dart';
 import '../ui/style.dart';
 import 'task_detail_screen.dart';
 
-enum BrainFilter { all, rightBrain, leftBrain }
+enum BrainFilter { all, leftBrain, rightBrain, zatsumu, done }
 
-/// ① タスク一覧。「すべて」は左＝左脳/右＝右脳の縦2分割（仕様 §3 ①）
+/// ① タスク一覧（仕様 §3 ①、v1.6）。
+/// 大見出しなしで画面を広く使う。「すべて」は左脳/右脳/雑務の均等3分割、
+/// フィルタは「すべて→左脳→右脳→雑務→完了」の5タブ。
 class TaskListScreen extends StatefulWidget {
   const TaskListScreen({super.key, required this.store});
 
@@ -29,11 +31,6 @@ class _TaskListScreenState extends State<TaskListScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 8, 20, 4),
-            child: Text('タスク',
-                style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700)),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: _SegmentedFilter(
@@ -48,7 +45,9 @@ class _TaskListScreenState extends State<TaskListScreen> {
   }
 
   Widget _body() {
-    if (store.tasks.isEmpty) {
+    if (_filter == BrainFilter.done) return _doneList();
+
+    if (store.activeTasks().isEmpty) {
       return const Center(
         child: Text(
           '🎉\nタスクゼロ！\n「＋」から追加すると、AIが\n着手の入口をA・B・Cの3つ提案します',
@@ -59,9 +58,11 @@ class _TaskListScreenState extends State<TaskListScreen> {
     }
     if (_filter == BrainFilter.all) return _splitColumns();
 
-    final brain = _filter == BrainFilter.rightBrain
-        ? BrainType.rightBrain
-        : BrainType.leftBrain;
+    final brain = switch (_filter) {
+      BrainFilter.rightBrain => BrainType.rightBrain,
+      BrainFilter.zatsumu => BrainType.zatsumu,
+      _ => BrainType.leftBrain,
+    };
     final tasks = store.byBrain(brain);
     if (tasks.isEmpty) {
       return const Center(
@@ -73,14 +74,35 @@ class _TaskListScreenState extends State<TaskListScreen> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
       children: [
         for (final t in tasks) ...[
-          _TaskCard(store: store, task: t, compact: false),
-          const SizedBox(height: 10),
+          _TaskCard(store: store, task: t),
+          const SizedBox(height: 8),
         ],
       ],
     );
   }
 
-  /// 「すべて」= 画面縦2分割。左半分＝左脳（青）/ 右半分＝右脳（オレンジ）
+  /// 完了タブ（v1.6）: 完了が新しい順。「↩ 戻す」で復帰
+  Widget _doneList() {
+    final done = store.completedTasks();
+    if (done.isEmpty) {
+      return const Center(
+        child: Text('🗂\n完了したタスクはまだありません',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, height: 1.8, color: AdhtColors.muted)),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+      children: [
+        for (final t in done) ...[
+          _DoneCard(store: store, task: t),
+          const SizedBox(height: 8),
+        ],
+      ],
+    );
+  }
+
+  /// 「すべて」= 画面を縦3分割。左脳（青）/ 右脳（オレンジ）/ 雑務（グレー）を各33%（v1.6）
   Widget _splitColumns() {
     return SingleChildScrollView(
       child: ConstrainedBox(
@@ -96,7 +118,6 @@ class _TaskListScreenState extends State<TaskListScreen> {
                 child: _BrainColumn(
                   store: store,
                   brain: BrainType.leftBrain,
-                  background: AdhtColors.leftColumnBg,
                   emptyText: '論理・事務系は\nゼロ 🎉',
                 ),
               ),
@@ -105,8 +126,15 @@ class _TaskListScreenState extends State<TaskListScreen> {
                 child: _BrainColumn(
                   store: store,
                   brain: BrainType.rightBrain,
-                  background: AdhtColors.rightColumnBg,
                   emptyText: '創造・直感系は\nゼロ 🎉',
+                ),
+              ),
+              Container(width: 1.5, color: Colors.white),
+              Expanded(
+                child: _BrainColumn(
+                  store: store,
+                  brain: BrainType.zatsumu,
+                  emptyText: '雑務は\nゼロ 🎉',
                 ),
               ),
             ],
@@ -148,7 +176,7 @@ class _SegmentedFilter extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 11.5,
                 fontWeight: active ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
@@ -163,7 +191,7 @@ class _SegmentedFilter extends StatelessWidget {
         color: const Color(0xFFE3E3E8),
         borderRadius: BorderRadius.circular(10),
       ),
-      // UIルール: 左＝左脳、右＝右脳（仕様 §2.3）
+      // UIルール: 左脳が右脳より左、雑務は最後（仕様 §2.3）
       child: Row(
         children: [
           seg(BrainFilter.all, 'すべて'),
@@ -171,6 +199,10 @@ class _SegmentedFilter extends StatelessWidget {
           seg(BrainFilter.leftBrain, '🧮 左脳'),
           const SizedBox(width: 2),
           seg(BrainFilter.rightBrain, '🎨 右脳'),
+          const SizedBox(width: 2),
+          seg(BrainFilter.zatsumu, '🧹 雑務'),
+          const SizedBox(width: 2),
+          seg(BrainFilter.done, '✅ 完了'),
         ],
       ),
     );
@@ -181,26 +213,24 @@ class _BrainColumn extends StatelessWidget {
   const _BrainColumn({
     required this.store,
     required this.brain,
-    required this.background,
     required this.emptyText,
   });
 
   final AppStore store;
   final BrainType brain;
-  final Color background;
   final String emptyText;
 
   @override
   Widget build(BuildContext context) {
     final tasks = store.byBrain(brain);
     return Container(
-      color: background,
-      padding: const EdgeInsets.fromLTRB(9, 10, 9, 28),
+      color: AdhtColors.columnBg(brain),
+      padding: const EdgeInsets.fromLTRB(6, 10, 6, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
             decoration: BoxDecoration(
               color: AdhtColors.brain(brain),
               borderRadius: BorderRadius.circular(10),
@@ -213,20 +243,22 @@ class _BrainColumn extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(brain.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
                       style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                           color: Colors.white)),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.3),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Text('${tasks.length}',
                       style: const TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 10.5,
                           height: 1.6,
                           color: Colors.white,
                           fontWeight: FontWeight.w600)),
@@ -237,7 +269,7 @@ class _BrainColumn extends StatelessWidget {
           const SizedBox(height: 8),
           if (tasks.isEmpty)
             Container(
-              padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 6),
+              padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 4),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.55),
                 borderRadius: BorderRadius.circular(12),
@@ -247,11 +279,11 @@ class _BrainColumn extends StatelessWidget {
               child: Text(emptyText,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                      fontSize: 11.5, height: 1.7, color: AdhtColors.muted)),
+                      fontSize: 11, height: 1.7, color: AdhtColors.muted)),
             )
           else
             for (final t in tasks) ...[
-              _TaskCard(store: store, task: t, compact: true),
+              _TaskCard(store: store, task: t, dense: true),
               const SizedBox(height: 8),
             ],
         ],
@@ -260,40 +292,18 @@ class _BrainColumn extends StatelessWidget {
   }
 }
 
+/// タスクカード（v1.6: 2行で完結。1行目=タイトル / 2行目=電池・Priority・残N日）。
+/// 完了ポチは廃止 — 完了はタスク詳細かブリーフィングから。
+/// タイプは列・フィルタで分かるためバッジなし。
 class _TaskCard extends StatelessWidget {
-  const _TaskCard(
-      {required this.store, required this.task, required this.compact});
+  const _TaskCard({required this.store, required this.task, this.dense = false});
 
   final AppStore store;
   final Task task;
-  final bool compact;
+  final bool dense; // 3分割カラム内はさらに詰める
 
   @override
   Widget build(BuildContext context) {
-    final check = GestureDetector(
-      onTap: () => store.completeTask(task.id),
-      child: Container(
-        width: compact ? 22 : 26,
-        height: compact ? 22 : 26,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(color: const Color(0xFFC7C7CC), width: 2),
-        ),
-      ),
-    );
-
-    final badges = Wrap(
-      spacing: compact ? 4 : 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        ProgressBattery(task.progress),
-        if (!compact) BrainBadge(task.brainType),
-        PriorityBadge(task.priority),
-        DeadlineBadge(task),
-      ],
-    );
-
     return GestureDetector(
       onTap: () => Navigator.push(
         context,
@@ -301,58 +311,104 @@ class _TaskCard extends StatelessWidget {
             builder: (_) => TaskDetailScreen(store: store, taskId: task.id)),
       ),
       child: Container(
-        padding: EdgeInsets.all(compact ? 11 : 13),
+        padding: EdgeInsets.symmetric(
+            horizontal: dense ? 8 : 11, vertical: dense ? 8 : 9),
         decoration: BoxDecoration(
           color: AdhtColors.card,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           boxShadow: [
             BoxShadow(
                 color: Colors.black.withValues(alpha: 0.05), blurRadius: 3),
           ],
         ),
-        child: compact
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Text(task.title,
-                            style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                height: 1.35)),
-                      ),
-                      const SizedBox(width: 6),
-                      check,
-                    ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(task.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: dense ? 12 : 13.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3)),
+            SizedBox(height: dense ? 4 : 5),
+            Wrap(
+              spacing: dense ? 2 : 4,
+              runSpacing: 3,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ProgressBattery(task.progress, dense: dense),
+                PriorityBadge(task.priority, dense: dense),
+                DeadlineBadge(task, dense: dense),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 完了タブのカード（v1.6）。タップでは開かず「↩ 戻す」だけ
+class _DoneCard extends StatelessWidget {
+  const _DoneCard({required this.store, required this.task});
+
+  final AppStore store;
+  final Task task;
+
+  @override
+  Widget build(BuildContext context) {
+    final done = task.completedAt!;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: AdhtColors.card.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 3),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(task.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.3,
+                  color: AdhtColors.muted,
+                  decoration: TextDecoration.lineThrough,
+                  decorationColor: AdhtColors.muted)),
+          const SizedBox(height: 5),
+          Row(
+            children: [
+              BrainBadge(task.brainType),
+              const SizedBox(width: 4),
+              AdhtBadge('✓ ${done.month}/${done.day} 完了',
+                  background: const Color(0xFFF0F0F5),
+                  foreground: AdhtColors.muted),
+              const Spacer(),
+              GestureDetector(
+                onTap: () => store.restoreTask(task.id),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AdhtColors.accentWeak,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  const SizedBox(height: 8),
-                  badges,
-                ],
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  check,
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(task.title,
-                            style: const TextStyle(
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w600,
-                                height: 1.35)),
-                        const SizedBox(height: 5),
-                        badges,
-                      ],
-                    ),
-                  ),
-                ],
+                  child: const Text('↩ 戻す',
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AdhtColors.accent)),
+                ),
               ),
+            ],
+          ),
+        ],
       ),
     );
   }

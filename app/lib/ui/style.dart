@@ -16,12 +16,23 @@ abstract final class AdhtColors {
 
   static const rightBrain = Color(0xFFFF9F0A);
   static const leftBrain = Color(0xFF32ADE6);
+  static const zatsumu = Color(0xFF8E8E93); // 雑務（v1.6・グレー系）
 
   static const leftColumnBg = Color(0xFFD9EDF9); // 左脳カラム背景
   static const rightColumnBg = Color(0xFFFBEBD1); // 右脳カラム背景
+  static const zatsumuColumnBg = Color(0xFFE7E7EC); // 雑務カラム背景（v1.6）
 
-  static Color brain(BrainType b) =>
-      b == BrainType.rightBrain ? rightBrain : leftBrain;
+  static Color brain(BrainType b) => switch (b) {
+        BrainType.rightBrain => rightBrain,
+        BrainType.leftBrain => leftBrain,
+        BrainType.zatsumu => zatsumu,
+      };
+
+  static Color columnBg(BrainType b) => switch (b) {
+        BrainType.rightBrain => rightColumnBg,
+        BrainType.leftBrain => leftColumnBg,
+        BrainType.zatsumu => zatsumuColumnBg,
+      };
 
   static Color priority(Priority p) => switch (p) {
         Priority.gekiomo => red,
@@ -33,16 +44,22 @@ abstract final class AdhtColors {
 
 class AdhtBadge extends StatelessWidget {
   const AdhtBadge(this.label,
-      {super.key, required this.background, this.foreground = Colors.white});
+      {super.key,
+      required this.background,
+      this.foreground = Colors.white,
+      this.dense = false});
 
   final String label;
   final Color background;
   final Color foreground;
 
+  /// 分割カラムの2行コンパクトカード用（v1.6）
+  final bool dense;
+
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: EdgeInsets.symmetric(horizontal: dense ? 4 : 8, vertical: dense ? 1.5 : 2),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(20),
@@ -50,7 +67,9 @@ class AdhtBadge extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-            fontSize: 11.5, fontWeight: FontWeight.w600, color: foreground),
+            fontSize: dense ? 9 : 11.5,
+            fontWeight: FontWeight.w600,
+            color: foreground),
       ),
     );
   }
@@ -66,41 +85,53 @@ class BrainBadge extends StatelessWidget {
 }
 
 class PriorityBadge extends StatelessWidget {
-  const PriorityBadge(this.priority, {super.key});
+  const PriorityBadge(this.priority, {super.key, this.dense = false});
   final Priority priority;
+  final bool dense;
 
   @override
-  Widget build(BuildContext context) =>
-      AdhtBadge(priority.label, background: AdhtColors.priority(priority));
+  Widget build(BuildContext context) => AdhtBadge(
+      // dense時は「🔥 激重」の空白を詰めて2行カードの折り返しを防ぐ
+      dense ? priority.label.replaceFirst('🔥 ', '🔥') : priority.label,
+      background: AdhtColors.priority(priority),
+      dense: dense);
 }
 
+/// 期限バッジ。v1.6: コンパクト表示に合わせて「残N日」形式に短縮
 class DeadlineBadge extends StatelessWidget {
-  const DeadlineBadge(this.task, {super.key});
+  const DeadlineBadge(this.task, {super.key, this.dense = false});
   final Task task;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
     final d = task.daysLeft;
     if (d < 0) {
-      return AdhtBadge('期限を${-d}日超過',
-          background: const Color(0xFFFFEBEE), foreground: AdhtColors.red);
+      return AdhtBadge('超過${-d}日',
+          background: const Color(0xFFFFEBEE),
+          foreground: AdhtColors.red,
+          dense: dense);
     }
     if (d == 0) {
-      return AdhtBadge('今日が期限',
+      return AdhtBadge('今日',
           background: const Color(0xFFFFF3E0),
-          foreground: const Color(0xFFE65100));
+          foreground: const Color(0xFFE65100),
+          dense: dense);
     }
-    return AdhtBadge('あと$d日',
-        background: const Color(0xFFF0F0F5), foreground: AdhtColors.muted);
+    return AdhtBadge('残$d日',
+        background: const Color(0xFFF0F0F5),
+        foreground: AdhtColors.muted,
+        dense: dense);
   }
 }
 
 /// 進捗度の充電池マーク（表示専用、仕様 §2.3 v1.4）
 /// 4目盛り: 25%=赤 / 50%=オレンジ / 75%以上=緑、0%は空
 class ProgressBattery extends StatelessWidget {
-  const ProgressBattery(this.progress, {super.key});
+  const ProgressBattery(this.progress, {super.key, this.dense = false});
 
   final int progress; // 0/25/50/75/100
+  final bool dense; // 分割カラムの2行コンパクトカード用（v1.6）
 
   Color get _color {
     if (progress >= 75) return AdhtColors.green;
@@ -115,7 +146,7 @@ class ProgressBattery extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
-          padding: const EdgeInsets.all(2.5),
+          padding: EdgeInsets.all(dense ? 1.5 : 2.5),
           decoration: BoxDecoration(
             color: Colors.white,
             border: Border.all(color: const Color(0xFFA5A5AD), width: 1.5),
@@ -127,8 +158,8 @@ class ProgressBattery extends StatelessWidget {
               for (var i = 0; i < 4; i++) ...[
                 if (i > 0) const SizedBox(width: 2),
                 Container(
-                  width: 4.5,
-                  height: 10,
+                  width: dense ? 3 : 4.5,
+                  height: dense ? 8 : 10,
                   decoration: BoxDecoration(
                     color: i < bars ? _color : const Color(0xFFE4E4E9),
                     borderRadius: BorderRadius.circular(1.5),

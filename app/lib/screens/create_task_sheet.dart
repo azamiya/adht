@@ -150,12 +150,12 @@ class _TaskSheetState extends State<_TaskSheet> {
                   ),
                 ),
               ),
-              _formLabel('脳タイプ'),
-              // UIルール: 左＝左脳、右＝右脳（仕様 §2.3）
+              _formLabel('タイプ'),
+              // UIルール: 左脳→右脳→雑務の順（仕様 §2.3 v1.6）
               Row(
                 children: [
                   _choiceChip(
-                    label: '🧮 左脳（論理・事務）',
+                    label: '🧮 左脳',
                     selected: _brainType == BrainType.leftBrain,
                     color: AdhtColors.leftBrain,
                     onTap: () =>
@@ -163,13 +163,25 @@ class _TaskSheetState extends State<_TaskSheet> {
                   ),
                   const SizedBox(width: 8),
                   _choiceChip(
-                    label: '🎨 右脳（創造・直感）',
+                    label: '🎨 右脳',
                     selected: _brainType == BrainType.rightBrain,
                     color: AdhtColors.rightBrain,
                     onTap: () =>
                         setState(() => _brainType = BrainType.rightBrain),
                   ),
+                  const SizedBox(width: 8),
+                  _choiceChip(
+                    label: '🧹 雑務',
+                    selected: _brainType == BrainType.zatsumu,
+                    color: AdhtColors.zatsumu,
+                    onTap: () => setState(() => _brainType = BrainType.zatsumu),
+                  ),
                 ],
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
+                child: Text('左脳=論理・事務 ／ 右脳=創造・直感 ／ 雑務=頭を使わない用事',
+                    style: TextStyle(fontSize: 11, color: AdhtColors.muted)),
               ),
               _formLabel('Priority'),
               Row(
@@ -205,7 +217,7 @@ class _TaskSheetState extends State<_TaskSheet> {
               Center(
                 child: Text(
                   isEdit
-                      ? 'タイトルか脳タイプを変えると、最初の一歩を作り直します'
+                      ? 'タイトルかタイプを変えると、最初の一歩を作り直します'
                       : '保存すると、AIが着手の入口を A・B・C の3つ提案します',
                   style:
                       const TextStyle(fontSize: 12, color: AdhtColors.muted),

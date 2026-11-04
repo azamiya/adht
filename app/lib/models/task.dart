@@ -1,14 +1,22 @@
 import 'dart:math';
 
-/// 脳タイプ（仕様 §2.1）
+/// タスクのタイプ（仕様 §2.1。v1.6 で雑務を追加。名称は互換のため BrainType のまま）
 enum BrainType {
   rightBrain, // 右脳: 創造・直感系
-  leftBrain; // 左脳: 論理・事務系
+  leftBrain, // 左脳: 論理・事務系
+  zatsumu; // 雑務: 頭をほぼ使わない用事（v1.6）
 
-  String get label => this == BrainType.rightBrain ? '🎨 右脳' : '🧮 左脳';
+  String get label => switch (this) {
+        BrainType.rightBrain => '🎨 右脳',
+        BrainType.leftBrain => '🧮 左脳',
+        BrainType.zatsumu => '🧹 雑務',
+      };
 
-  static BrainType fromJson(Object? v) =>
-      v == 'rightBrain' ? BrainType.rightBrain : BrainType.leftBrain;
+  static BrainType fromJson(Object? v) => switch (v) {
+        'rightBrain' => BrainType.rightBrain,
+        'zatsumu' => BrainType.zatsumu,
+        _ => BrainType.leftBrain,
+      };
 
   String toJson() => name;
 }
@@ -77,6 +85,7 @@ class Task {
     List<String>? suggestions,
     this.firstStep,
     this.progress = 0,
+    this.completedAt,
     DateTime? createdAt,
   })  : id = id ?? _generateId(),
         chat = chat ?? [],
@@ -92,7 +101,10 @@ class Task {
   List<String> suggestions; // A・B・C の3案
   String? firstStep; // 決定した「最初の一歩」
   int progress; // 進捗度 0/25/50/75/100 %（v1.4）
+  DateTime? completedAt; // 完了日時（v1.6。null=未完了。完了＝完了タブへ保管）
   final DateTime createdAt;
+
+  bool get isCompleted => completedAt != null;
 
   /// 進捗度の正規化（v1.4）。旧3段階(1/2/3)は 25/50/75% へ、それ以外の不正値は 0。
   static int normalizeProgress(Object? v) {
@@ -155,6 +167,10 @@ class Task {
               [],
       firstStep: json['firstStep'] as String?,
       progress: normalizeProgress(json['progress']), // v1(進捗なし)は0で補完
+      // v2以前（〜アプリv1.5）は completedAt なし → null（未完了）で補完
+      completedAt: json['completedAt'] is String
+          ? DateTime.tryParse(json['completedAt'] as String)
+          : null,
       createdAt: parseDate(json['createdAt'], DateTime.now()),
     );
   }
@@ -169,6 +185,7 @@ class Task {
         'suggestions': suggestions,
         'firstStep': firstStep,
         'progress': progress,
+        'completedAt': completedAt?.toIso8601String(),
         'createdAt': createdAt.toIso8601String(),
       };
 }

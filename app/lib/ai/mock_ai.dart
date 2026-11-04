@@ -55,9 +55,22 @@ class MockAi implements AiClient {
       '一番ワクワクする部分から着手する。順番は無視してOK',
     ];
 
+    // 雑務は「考えない・その場で体を動かす」系の入口に寄せる（仕様 §2.3 v1.6）
+    final zatsumu = [
+      '考えるのは禁止。立ち上がって「$t」の最初の物だけ手に取る',
+      'タイマー10分で「$t」を作業ゲームにする。終わらなくても10分で勝ち',
+      '「$t」を今いる場所から一番近い部分だけやる（移動したら勝ち）',
+      '好きな音楽か動画を流しながら、ながら作業でOK',
+      '「$t」に必要な物を1か所に集めるだけで今日は勝ち',
+    ];
+
     final pool = [
       ...generic,
-      ...(task.brainType == BrainType.leftBrain ? left : right),
+      ...switch (task.brainType) {
+        BrainType.leftBrain => left,
+        BrainType.rightBrain => right,
+        BrainType.zatsumu => zatsumu,
+      },
     ];
     return _pick(pool, 3);
   }
@@ -78,14 +91,38 @@ class MockAi implements AiClient {
     return replies[_random.nextInt(replies.length)];
   }
 
-  /// ブリーフィング = 今日のまとめ ＋ 応援（v1.3）
+  /// ブリーフィング = 「軽め → 重め → 応援」の3部構成（v1.6。仕様 §2.5）
+  /// ①今日やらないといけない軽めのタスク（軽い/普通・期限が今日以前）を指摘
+  /// ②次に今日取り組まないといけない重めのタスク（重い/激重・期限が明日まで）を指摘
+  /// ③ハードルを下げる応援で締める
   String briefingSync(List<Task> tasks, Tone tone) {
-    final names = tasks.map((t) => '「${t.title}」').join('、');
-    final dueNow = tasks.where((t) => t.daysLeft <= 0).toList();
-    var summary = '今日は$namesの${tasks.length}本立て。';
-    if (dueNow.isNotEmpty) {
-      summary += '特に${dueNow.map((t) => '「${t.title}」').join('と')}は今日が期限です。';
+    // tasks は軽い順・未完了のみで渡される前提
+    String names(Iterable<Task> list) =>
+        list.map((t) => '「${t.title}」').join('、');
+    final lightDue = tasks
+        .where((t) => t.priority.weight <= 2 && t.daysLeft <= 0)
+        .toList();
+    final heavyDue = tasks
+        .where((t) => t.priority.weight >= 3 && t.daysLeft <= 1)
+        .toList();
+
+    var light = '';
+    if (lightDue.isNotEmpty) {
+      light = 'まずは軽めから。${names(lightDue)}は今日中に片付けたいやつです。'
+          'サクッと終わらせて勢いをつけましょう。';
+    } else if (tasks.isNotEmpty) {
+      light = '今日が期限の軽めタスクはなし。ウォームアップには一番軽い「${tasks.first.title}」がおすすめ。';
     }
+
+    var heavy = '';
+    if (heavyDue.isNotEmpty) {
+      final dueNow = heavyDue.where((t) => t.daysLeft <= 0).toList();
+      heavy = dueNow.isNotEmpty
+          ? '次に重めの${names(dueNow)}。今日が期限ですが、終わらせようと構えなくてOK。まず5分だけ着手を。'
+          : '次に重めの${names(heavyDue)}。期限は明日なので、今日のうちに5分だけ手を付けておくと楽です。';
+    }
+
+    final summary = '$light$heavy';
     final gentle = [
       '軽いものから5分だけ。それで十分前に進みます。応援してます！',
       '全部やらなくて大丈夫。1つ動いたら今日は勝ちです。頑張ろう！',
