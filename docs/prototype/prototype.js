@@ -8,12 +8,14 @@
   "use strict";
 
   // セマンティック バージョニング 2.0.0 準拠。修正ごとに更新する。
-  // 仕様書とバージョンを揃える（仕様書 v1.5 ⇔ アプリ v1.5.x）
-  const APP_VERSION = "1.5.0";
+  // 仕様書とバージョンを揃える（仕様書 v1.6 ⇔ アプリ v1.6.x）
+  const APP_VERSION = "1.6.0";
 
   // エクスポートJSONの形式バージョン。
-  // v2: progress（進捗度 0-100%）追加。v1（〜アプリv1.3.0）のインポートは可（progress=0で補完）。
-  const EXPORT_FORMAT_VERSION = 2;
+  // v2: progress（進捗度 0-100%）追加。
+  // v3: brainType に zatsumu（雑務）、completedAt（完了日時、null=未完了）追加。
+  // 旧バージョン（v1/v2）のインポートは可（欠けたフィールドはデフォルト補完）。
+  const EXPORT_FORMAT_VERSION = 3;
 
   const STORAGE_KEY = "adht-proto-v1";
   const PRIORITY = {
@@ -25,6 +27,7 @@
   const BRAIN = {
     rightBrain: "🎨 右脳",
     leftBrain: "🧮 左脳",
+    zatsumu: "🧹 雑務",
   };
 
   /* ---------- 状態 ---------- */
@@ -38,11 +41,15 @@
   }
 
   function seedTasks() {
+    const done = { ...mkTask("郵便物を出す", "zatsumu", "karui", today(-1)), completedAt: new Date().toISOString(), progress: 100 };
     return [
       mkTask("HDMIキャプチャの調査を行う", "leftBrain", "omoi", today(2)),
       mkTask("ブログのアイキャッチ画像を作る", "rightBrain", "futsuu", today(1)),
       mkTask("経費精算をやる", "leftBrain", "gekiomo", today(0)),
       mkTask("新アプリのアイデアをラフに描く", "rightBrain", "karui", today(4)),
+      mkTask("ゴミ出しの準備", "zatsumu", "karui", today(0)),
+      mkTask("洗濯物を畳む", "zatsumu", "futsuu", today(1)),
+      done,
     ].map((t) => ({ ...t, suggestions: generateSuggestions(t) }));
   }
 
@@ -54,6 +61,7 @@
       suggestions: [],
       firstStep: null,   // 決定した「最初の一歩」
       progress: 0,       // 進捗度 0/25/50/75/100 %（v1.4）
+      completedAt: null, // 完了日時（v1.6。null=未完了。完了＝完了タブへ保管）
       createdAt: new Date().toISOString(),
     };
   }
@@ -72,6 +80,7 @@
           t.suggestions = (t.suggestions || []).slice(0, 3);
           if (t.firstStep === undefined) t.firstStep = null;
           t.progress = normalizeProgress(t.progress); // v1.3以前のデータ移行
+          if (t.completedAt === undefined) t.completedAt = null; // v1.5以前のデータ移行
         });
         return s;
       }
@@ -130,7 +139,17 @@
       `好きな曲を1曲かけて、曲が終わるまでだけ手を動かす`,
       `一番ワクワクする部分から着手する。順番は無視してOK`,
     ];
-    const pool = generic.concat(task.brainType === "leftBrain" ? left : right);
+    // 雑務は「考えない・その場で体を動かす」系の入口に寄せる（仕様 §2.3 雑務タイプ）
+    const zatsumu = [
+      `考えるのは禁止。立ち上がって「${t}」の最初の物だけ手に取る`,
+      `タイマー10分で「${t}」を作業ゲームにする。終わらなくても10分で勝ち`,
+      `「${t}」を今いる場所から一番近い部分だけやる（移動したら勝ち）`,
+      `好きな音楽か動画を流しながら、ながら作業でOK`,
+      `「${t}」に必要な物を1か所に集めるだけで今日は勝ち`,
+    ];
+    const pool = generic.concat(
+      task.brainType === "leftBrain" ? left :
+      task.brainType === "rightBrain" ? right : zatsumu);
     // 順番のある STEP に見えないよう、並列な「入口」を常に 3 案だけ返す
     const userMsgs = (task.chat || []).filter((m) => m.role === "user").map((m) => m.text);
     const ctx = userMsgs.slice(-2).join("、");
@@ -179,17 +198,34 @@
 
   /* ---------- ブリーフィング文面（口調） ---------- */
 
-  // ブリーフィング文面 = 今日やらないといけないタスクのざっくりまとめ ＋ 応援
-  function briefingMessage(tasks) {
-    // まとめ部分（軽い順に受け取ったタスクを要約）
-    const names = tasks.map((t) => `「${t.title}」`).join("、");
-    const dueNow = tasks.filter((t) => daysLeft(t.deadline) <= 0);
-    let summary = `今日は${names}の${tasks.length}本立て。`;
-    if (dueNow.length) {
-      summary += `特に${dueNow.map((t) => `「${t.title}」`).join("と")}は今日が期限です。`;
+  // ブリーフィング文面 = 「軽め → 重め → 応援」の3部構成（v1.6）
+  // ①まず今日やらないといけない軽めのタスク（軽い/普通・期限が今日以前）を指摘
+  // ②次に今日取り組まないといけない重めのタスク（重い/激重・期限が明日まで）を指摘
+  // ③ハードルを下げる応援で締める
+  function briefingMessage() {
+    const all = sortTasks(activeTasks());
+    const names = (list) => list.map((t) => `「${t.title}」`).join("、");
+    const lightDue = all.filter((t) => PRIORITY[t.priority].weight <= 2 && daysLeft(t.deadline) <= 0);
+    const heavyDue = all.filter((t) => PRIORITY[t.priority].weight >= 3 && daysLeft(t.deadline) <= 1);
+
+    // ①軽め: サクッと片付けて勢いをつける導線。該当なしなら一番軽いタスクをウォームアップに薦める
+    let light = "";
+    if (lightDue.length) {
+      light = `まずは軽めから。${names(lightDue)}は今日中に片付けたいやつです。サクッと終わらせて勢いをつけましょう。`;
+    } else if (all.length) {
+      light = `今日が期限の軽めタスクはなし。ウォームアップには一番軽い「${all[0].title}」がおすすめ。`;
     }
 
-    // 応援部分（ハイブリッド口調: 基本やさしめ、ツッコミ設定なら確率を上げる。恥・人格否定は無し）
+    // ②重め: 「終わらせよう」ではなく「まず5分」の入口を渡す。該当なしなら省略
+    let heavy = "";
+    if (heavyDue.length) {
+      const dueNow = heavyDue.filter((t) => daysLeft(t.deadline) <= 0);
+      heavy = dueNow.length
+        ? `次に重めの${names(dueNow)}。今日が期限ですが、終わらせようと構えなくてOK。まず5分だけ着手を。`
+        : `次に重めの${names(heavyDue)}。期限は明日なので、今日のうちに5分だけ手を付けておくと楽です。`;
+    }
+
+    // ③応援（ハイブリッド口調: 基本やさしめ、ツッコミ設定なら確率を上げる。恥・人格否定は無し）
     const gentle = [
       `軽いものから5分だけ。それで十分前に進みます。応援してます！`,
       `全部やらなくて大丈夫。1つ動いたら今日は勝ちです。頑張ろう！`,
@@ -204,7 +240,7 @@
     const pool = Math.random() < tsukkomiRate ? tsukkomi : gentle;
     const cheer = pool[Math.floor(Math.random() * pool.length)];
 
-    return `${summary}${cheer}`;
+    return `${light}${heavy}${cheer}`;
   }
 
   /* ---------- AIに相談（モック） ----------
@@ -212,7 +248,7 @@
      Gemini に渡す。恥・説教は禁止、常に「小さい入口」を添える。 */
 
   function consultReply(text) {
-    const all = sortTasks([...state.tasks]);
+    const all = sortTasks(activeTasks()); // 完了タスクは相談の対象外（v1.6）
 
     // 期限が近いタスクを聞かれた（今日・明日・締切系）
     if (/今日|明日|期限|締切|しめきり|やらないと|やるべき/.test(text)) {
@@ -285,11 +321,12 @@
     return Math.round(ms / 86400000);
   }
 
+  // v1.6: コンパクト表示に合わせて「残N日」形式に短縮
   function deadlineBadge(deadline) {
     const d = daysLeft(deadline);
-    if (d < 0) return `<span class="badge deadline overdue">期限を${-d}日超過</span>`;
-    if (d === 0) return `<span class="badge deadline today">今日が期限</span>`;
-    return `<span class="badge deadline">あと${d}日</span>`;
+    if (d < 0) return `<span class="badge deadline overdue">超過${-d}日</span>`;
+    if (d === 0) return `<span class="badge deadline today">今日</span>`;
+    return `<span class="badge deadline">残${d}日</span>`;
   }
 
   function esc(s) {
@@ -331,21 +368,37 @@
     renderBriefing();
   }
 
-  /* ---------- 完了処理（完了＝削除） ---------- */
+  /* ---------- 完了処理（v1.6: 削除ではなく完了タブへ保管） ---------- */
+
+  function activeTasks() {
+    return state.tasks.filter((t) => !t.completedAt);
+  }
+
+  function markCompleted(id) {
+    const t = state.tasks.find((x) => x.id === id);
+    if (t) t.completedAt = new Date().toISOString();
+    save();
+  }
 
   function completeTask(id, cardEl) {
     if (cardEl) {
       cardEl.classList.add("done");
       setTimeout(() => {
-        state.tasks = state.tasks.filter((t) => t.id !== id);
-        save();
+        markCompleted(id);
         renderList();
         renderBriefing();
       }, 380);
     } else {
-      state.tasks = state.tasks.filter((t) => t.id !== id);
-      save();
+      markCompleted(id);
     }
+  }
+
+  function restoreTask(id) {
+    const t = state.tasks.find((x) => x.id === id);
+    if (t) t.completedAt = null;
+    save();
+    renderList();
+    renderBriefing();
   }
 
   /* ---------- レンダリング: 一覧 ---------- */
@@ -376,64 +429,89 @@
       </span>`;
   }
 
-  function taskCardHtml(t, { compact = false, showBrain = true } = {}) {
+  // v1.6: 2行で完結するコンパクトカード（1行目=タイトル / 2行目=電池・Priority・残N日）。
+  // 完了ポチは廃止 — 完了はタスク詳細かブリーフィングから。タイプは列・フィルタで分かるためバッジなし。
+  function taskCardHtml(t) {
     return `
-      <div class="task-card${compact ? " compact" : ""}" data-id="${t.id}">
-        <div class="check-circle" data-check="${t.id}">✓</div>
-        <div class="task-main">
-          <div class="task-title">${esc(t.title)}</div>
-          <div class="task-badges">
-            ${batteryHtml(t)}
-            ${showBrain ? `<span class="badge brain-${t.brainType}">${BRAIN[t.brainType]}</span>` : ""}
-            <span class="badge p-${t.priority}">${PRIORITY[t.priority].label}</span>
-            ${deadlineBadge(t.deadline)}
-          </div>
+      <div class="task-card" data-id="${t.id}">
+        <div class="task-title">${esc(t.title)}</div>
+        <div class="task-badges">
+          ${batteryHtml(t)}
+          <span class="badge p-${t.priority}">${PRIORITY[t.priority].label}</span>
+          ${deadlineBadge(t.deadline)}
+        </div>
+      </div>`;
+  }
+
+  function doneCardHtml(t) {
+    const date = new Date(t.completedAt).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
+    return `
+      <div class="task-card done-card" data-id="${t.id}">
+        <div class="task-title">${esc(t.title)}</div>
+        <div class="task-badges">
+          <span class="badge brain-${t.brainType}">${BRAIN[t.brainType]}</span>
+          <span class="badge done-date">✓ ${date} 完了</span>
+          <button class="restore-btn" data-restore="${t.id}">↩ 戻す</button>
         </div>
       </div>`;
   }
 
   function bindTaskCards(wrap) {
-    wrap.querySelectorAll(".task-card").forEach((card) => {
-      card.addEventListener("click", (e) => {
-        if (e.target.dataset.check) return;
-        openDetail(card.dataset.id);
-      });
+    wrap.querySelectorAll(".task-card:not(.done-card)").forEach((card) => {
+      card.addEventListener("click", () => openDetail(card.dataset.id));
     });
-    wrap.querySelectorAll(".check-circle").forEach((c) => {
-      c.addEventListener("click", () => completeTask(c.dataset.check, c.closest(".task-card")));
+    wrap.querySelectorAll("[data-restore]").forEach((b) => {
+      b.addEventListener("click", () => restoreTask(b.dataset.restore));
     });
   }
 
   function renderList() {
     const wrap = $("#taskList");
     const filter = state.filter;
-
     const scrollEl = wrap.closest(".scroll");
+    const active = activeTasks();
 
-    if (!state.tasks.length) {
+    // 完了タブ（v1.6）: 完了が新しい順。「↩ 戻す」で復帰
+    if (filter === "done") {
+      scrollEl.classList.remove("split");
+      const done = state.tasks.filter((t) => t.completedAt)
+        .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+      if (!done.length) {
+        wrap.innerHTML = `<div class="empty-state"><span class="big">🗂</span>完了したタスクはまだありません</div>`;
+        return;
+      }
+      wrap.innerHTML = done.map(doneCardHtml).join("");
+      bindTaskCards(wrap);
+      return;
+    }
+
+    if (!active.length) {
       scrollEl.classList.remove("split");
       wrap.innerHTML = `<div class="empty-state"><span class="big">🎉</span>タスクゼロ！<br>「＋」から追加すると、AIが着手の入口をA・B・Cの3つ提案します</div>`;
       return;
     }
 
     if (filter === "all") {
-      // 「すべて」= 画面を縦2分割。左半分＝左脳（青系）/ 右半分＝右脳（オレンジ系）
+      // 「すべて」= 画面を縦3分割。左脳（青・40%）/ 右脳（オレンジ・40%）/ 雑務（グレー・20%）
       scrollEl.classList.add("split");
-      const left = sortTasks(state.tasks.filter((t) => t.brainType === "leftBrain"));
-      const right = sortTasks(state.tasks.filter((t) => t.brainType === "rightBrain"));
-      const colHtml = (tasks, emptyText) => tasks.length
-        ? tasks.map((t) => taskCardHtml(t, { compact: true, showBrain: false })).join("")
-        : `<div class="col-empty">${emptyText}</div>`;
+      const cols = [
+        { key: "leftBrain", cls: "left", head: "🧮 左脳", empty: "論理・事務系は<br>ゼロ 🎉" },
+        { key: "rightBrain", cls: "right", head: "🎨 右脳", empty: "創造・直感系は<br>ゼロ 🎉" },
+        { key: "zatsumu", cls: "zatsumu", head: "🧹 雑務", empty: "雑務は<br>ゼロ 🎉" },
+      ];
       wrap.innerHTML = `
         <div class="brain-columns">
-          <div class="brain-col left">
-            <div class="brain-col-header">🧮 左脳<span class="col-count">${left.length}</span></div>
-            ${colHtml(left, "論理・事務系は<br>ゼロ 🎉")}
-          </div>
-          <div class="brain-col right">
-            <div class="brain-col-header">🎨 右脳<span class="col-count">${right.length}</span></div>
-            ${colHtml(right, "創造・直感系は<br>ゼロ 🎉")}
-          </div>
+          ${cols.map((c) => {
+            const tasks = sortTasks(active.filter((t) => t.brainType === c.key));
+            const cards = tasks.length
+              ? tasks.map(taskCardHtml).join("")
+              : `<div class="col-empty">${c.empty}</div>`;
+            return `
+              <div class="brain-col ${c.cls}">
+                <div class="brain-col-header">${c.head}<span class="col-count">${tasks.length}</span></div>
+                ${cards}
+              </div>`;
+          }).join("")}
         </div>`;
       bindTaskCards(wrap);
       return;
@@ -441,12 +519,12 @@
 
     scrollEl.classList.remove("split");
 
-    const tasks = sortTasks(state.tasks.filter((t) => t.brainType === filter));
+    const tasks = sortTasks(active.filter((t) => t.brainType === filter));
     if (!tasks.length) {
       wrap.innerHTML = `<div class="empty-state"><span class="big">🎉</span>このタイプのタスクはゼロ！</div>`;
       return;
     }
-    wrap.innerHTML = tasks.map((t) => taskCardHtml(t)).join("");
+    wrap.innerHTML = tasks.map(taskCardHtml).join("");
     bindTaskCards(wrap);
   }
 
@@ -457,7 +535,8 @@
   function briefingPick() {
     // 期限の近さ × Priority でスコアリングし上位3件を選び、
     // 表示は「軽い順」（一番軽いものから始めるとエンジンがかかる）
-    const picked = [...state.tasks]
+    // 完了タスクは対象外（v1.6）
+    const picked = activeTasks()
       .sort((a, b) => {
         const sa = PRIORITY[a.priority].weight * 2 - daysLeft(a.deadline);
         const sb = PRIORITY[b.priority].weight * 2 - daysLeft(b.deadline);
@@ -478,7 +557,7 @@
       cardsEl.innerHTML = "";
       return;
     }
-    if (!briefingText) briefingText = briefingMessage(tasks);
+    if (!briefingText) briefingText = briefingMessage();
     msgEl.innerHTML = `
       <div class="bm-date">${dateStr}　ADHTからのコメント</div>
       <button class="bm-refresh" id="bmRefresh" title="ブリーフィングを更新">↻</button>
@@ -877,7 +956,7 @@
 
   /* ---------- インポート / エクスポート（JSONコピペ, 仕様 §2.4） ---------- */
 
-  const VALID_BRAIN = ["rightBrain", "leftBrain"];
+  const VALID_BRAIN = ["rightBrain", "leftBrain", "zatsumu"];
   const VALID_PRIORITY = Object.keys(PRIORITY);
 
   function setIoStatus(msg, isError = false) {
@@ -967,6 +1046,7 @@
         suggestions: Array.isArray(r.suggestions) ? r.suggestions.slice(0, 3) : [],
         firstStep: typeof r.firstStep === "string" ? r.firstStep : null,
         progress: normalizeProgress(r.progress), // v1(進捗なし)は0で補完、旧3段階は%へ変換
+        completedAt: typeof r.completedAt === "string" ? r.completedAt : null, // v2以前はnull補完
         createdAt: r.createdAt || new Date().toISOString(),
       });
     }
@@ -1029,9 +1109,15 @@
   const initial = ["briefing", "list", "consult", "settings"].includes(hash) ? hash : "briefing";
   showScreen(initial);
   renderList();
-  if (hash === "detail" && state.tasks.length) openDetail(state.tasks[0].id); // 動作確認用
-  if (hash === "decided" && state.tasks.length) { // 動作確認用: 決定後のタスク相談モード
-    const t = state.tasks[0];
+  if (hash === "done") { // 動作確認用: 完了タブ
+    state.filter = "done";
+    document.querySelectorAll("#brainFilter button").forEach((x) =>
+      x.classList.toggle("active", x.dataset.filter === "done"));
+    showScreen("list");
+  }
+  if (hash === "detail" && activeTasks().length) openDetail(activeTasks()[0].id); // 動作確認用
+  if (hash === "decided" && activeTasks().length) { // 動作確認用: 決定後のタスク相談モード
+    const t = activeTasks()[0];
     t.firstStep = t.suggestions[0] || "まず5分だけやってみる";
     t.progress = 50;
     t.chat = [
