@@ -9,7 +9,7 @@ ADHT（Attention Deficit Hyperactivity Todo）は ADHD 当事者（安谷屋個�
 
 1. **仕様書とHTMLプロトタイプを先に更新する**
    - 仕様書: [docs/index.html](docs/index.html)
-   - プロトタイプ: [docs/prototype/](docs/prototype/)（`file://` で動く。AIはモック）
+   - プロトタイプ: [docs/prototype/](docs/prototype/)（`file://` で動く）
 2. **安谷屋がレビューする** — レビュー完了まで待つ。**この段階ではアプリ本体（app/）に手を付けない**
 3. **レビュー完了後、安谷屋の指示を受けてから** Flutter アプリ（app/）を実装し、実機ビルドを行う
 
@@ -21,7 +21,7 @@ ADHT（Attention Deficit Hyperactivity Todo）は ADHD 当事者（安谷屋個�
 - **セマンティック バージョニング 2.0.0** 準拠（メジャー=非互換 / マイナー=後方互換の機能追加 / パッチ=後方互換のバグ修正）。修正ごとに更新
 - **仕様書とアプリのバージョンを揃える**（仕様書 v1.4 ⇔ アプリ v1.4.x。パッチは実装側のみ進んでよい）
 - 更新箇所: 仕様書メタ情報 / プロトタイプ `APP_VERSION`（prototype.js） / `app/pubspec.yaml` / `kAppVersion`（settings_screen.dart）
-- エクスポートJSONの形式バージョンは別番号（現在 version 3）。**旧→新インポートは常にサポート、ダウングレードインポートは非対応**
+- エクスポートJSONの形式バージョンは別番号（現在 version 5）。**旧→新インポートは常にサポート、ダウングレードインポートは非対応**
 
 ## リポジトリ構成
 
@@ -30,12 +30,11 @@ ADHT（Attention Deficit Hyperactivity Todo）は ADHD 当事者（安谷屋個�
 | docs/index.html | 仕様書（唯一の要件ソース。変更はまずここ） |
 | docs/prototype/ | 動くHTMLプロトタイプ（iPhone 17モック。デザインの正） |
 | app/ | Flutter アプリ本体（iOS先行、Android予定） |
-| app/lib/ai/ | AI層。`AiClient` インターフェース、`GeminiAi`（本番）/ `MockAi`（フォールバック） |
 
 ## 秘密情報
 
-- **`app/lib/secrets.dart`（Gemini APIキー）は .gitignore 済み。絶対にコミットしない**。コミット前に毎回 `git check-ignore app/lib/secrets.dart` で確認する習慣を維持
-- 新環境では `app/lib/secrets.example.dart` をコピーしてキーを設定（空ならモック動作）
+- v2.0 で AI 機能を廃止したため、アプリは API キーを使わない（`secrets.example.dart` は削除済み）
+- 旧 `app/lib/secrets.dart`（Gemini APIキー）が手元に残っている場合がある。**.gitignore 済みのまま、絶対にコミットしない**。コミット前に `git check-ignore app/lib/secrets.dart` で確認する
 
 ## よく使うコマンド
 
@@ -52,8 +51,9 @@ xcrun simctl launch FF806DBF-727C-4875-83DD-C5114BF80DB9 com.adawarp.adht1
 flutter run --release -d 00008150-001931640A7B401C
 ```
 
+- **実機に `flutter install` は使わない**（旧版をアンインストールしてから入れるため、端末内のタスクデータが全消去される）。必ず上書きになる `flutter run --release` を使う。アプリの削除を伴う操作の前は必ずエクスポートを取る
 - Bundle ID: `com.adawarp.adht1`（無料Personal Team `7C4296689U` 署名。**7日で期限切れ** → 再インストールで復活）
-- プロトタイプの動作確認: ヘッドレスChromeでスクリーンショット（`#list` `#detail` `#consult` `#settings` ハッシュで各画面を直接開ける）
+- プロトタイプの動作確認: ヘッドレスChromeでスクリーンショット（`#list` `#detail` `#done` `#settings` ハッシュで各画面を直接開ける）
 
 ## コミット規約
 

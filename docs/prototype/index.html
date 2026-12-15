@@ -9,7 +9,7 @@
 <body>
   <header class="proto-header">
     <a href="../index.html">← 仕様書に戻る</a>
-    <span>ADHT プロトタイプ v1.0 ／ iPhone 17 モック（AI提案はモック生成・データは localStorage 保存）</span>
+    <span>ADHT プロトタイプ ／ iPhone 17 モック（データは localStorage 保存）</span>
     <button id="resetBtn" title="サンプルデータに戻す">リセット</button>
   </header>
 
@@ -34,16 +34,6 @@
           </span>
         </div>
 
-        <!-- ===== 画面: ブリーフィング ===== -->
-        <section id="screen-briefing" class="app-screen">
-          <div class="nav-large"><h1>今日のブリーフィング</h1></div>
-          <div class="scroll">
-            <div id="briefingMessage" class="briefing-message"></div>
-            <div id="briefingCards"></div>
-            <p class="briefing-footer">今日はこれだけでOK。全部のリストは「タスク」タブに。</p>
-          </div>
-        </section>
-
         <!-- ===== 画面: タスク一覧（v1.6: 大見出しなしで画面を広く使う） ===== -->
         <section id="screen-list" class="app-screen">
           <div class="segmented five" id="brainFilter">
@@ -53,38 +43,38 @@
             <button data-filter="zatsumu">🧹 雑務</button>
             <button data-filter="done">✅ 完了</button>
           </div>
+          <!-- v1.7: 並び替え（Priority順 / 期限順）。完了タブでは非表示 -->
+          <div class="sort-row" id="sortRow">
+            <span class="sort-label">並び替え</span>
+            <div class="sort-toggle" id="taskSort">
+              <button data-sort="priority" class="active">Priority順</button>
+              <button data-sort="deadline">期限順</button>
+            </div>
+          </div>
           <div class="scroll">
             <div id="taskList"></div>
           </div>
           <button class="fab" id="fabAdd">＋</button>
         </section>
 
-        <!-- ===== 画面: AIに相談 ===== -->
-        <section id="screen-consult" class="app-screen">
-          <div class="nav-large"><h1>AIに相談</h1></div>
-          <div class="consult-thread" id="consultThread"></div>
-          <div class="consult-input-row">
-            <input type="text" id="consultInput" placeholder="なんでも聞いてOK…">
-            <button id="consultSend">↑</button>
-          </div>
-        </section>
-
         <!-- ===== 画面: 設定 ===== -->
         <section id="screen-settings" class="app-screen">
           <div class="nav-large"><h1>設定</h1></div>
           <div class="scroll">
+            <!-- v2.1: 署名期限バッジ（仕様 §2.7）。アイコンのバッジはホーム画面に出るので、ここではプレビューで示す -->
             <div class="settings-group">
-              <div class="settings-label">ブリーフィングの口調</div>
-              <div class="segmented" id="toneSetting">
-                <button data-tone="gentle">やさしめ</button>
-                <button data-tone="tsukkomi">ツッコミ多め</button>
+              <div class="settings-label">署名の有効期限</div>
+              <div class="expiry-row">
+                <div class="icon-preview" title="ホーム画面でのアイコン表示（イメージ）">
+                  <span class="icon-tile">ADHT</span>
+                  <span class="icon-badge" id="expiryBadge"></span>
+                </div>
+                <div class="expiry-text">
+                  <div class="expiry-date" id="expiryDate"></div>
+                  <div class="expiry-left" id="expiryLeft"></div>
+                </div>
               </div>
-              <p class="settings-note">どちらでも、恥をかかせる言い方は絶対にしません（仕様 §2.5）</p>
-            </div>
-            <div class="settings-group">
-              <div class="settings-label">朝ブリーフィングの時刻</div>
-              <input type="time" id="briefingHour" value="08:00">
-              <p class="settings-note">通知は朝1回＋期限当日のみ。しつこい通知はしません</p>
+              <p class="settings-note">アプリアイコンのバッジに残り日数を表示します。バッジが消えた日（あと 0 日）が、入れ直さないといけない日です（バナー・音は出しません）</p>
             </div>
             <div class="settings-group">
               <div class="settings-label">タスクのエクスポート / インポート</div>
@@ -150,10 +140,12 @@
               <button data-value="karui">軽い</button>
             </div>
 
-            <div class="form-label">期限 <span class="req">必須</span></div>
-            <input type="date" id="inDeadline" class="date-input">
-
-            <p class="sheet-hint">保存すると、AIが着手の入口を A・B・C の3つ提案します</p>
+            <!-- v1.7: 期限は任意。「期限なし」をONにすると日付入力が無効になる -->
+            <div class="form-label">期限</div>
+            <div class="deadline-row">
+              <input type="date" id="inDeadline" class="date-input">
+              <button type="button" id="inNoDeadline" class="no-deadline-btn">期限なし</button>
+            </div>
           </div>
         </section>
 
@@ -171,9 +163,8 @@
 
         <!-- ===== タブバー ===== -->
         <nav class="tab-bar">
-          <button data-screen="briefing" class="tab active"><span class="tab-icon">☀️</span>今日</button>
-          <button data-screen="list" class="tab"><span class="tab-icon">☑︎</span>タスク</button>
-          <button data-screen="consult" class="tab"><span class="tab-icon">💬</span>相談</button>
+          <!-- v2.0: 「今日」「相談」タブを廃止。タスク / 設定 の2タブ -->
+          <button data-screen="list" class="tab active"><span class="tab-icon">☑︎</span>タスク</button>
           <button data-screen="settings" class="tab"><span class="tab-icon">⚙︎</span>設定</button>
         </nav>
 
