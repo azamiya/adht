@@ -4,20 +4,11 @@ import '../models/task.dart';
 import '../store/app_store.dart';
 import '../ui/style.dart';
 
-/// 作成・編集の結果
-class TaskSheetResult {
-  const TaskSheetResult({required this.task, required this.needsRegen});
-
-  final Task task;
-
-  /// 編集でタイトル/脳タイプが変わり、A・B・C の再生成が必要か
-  final bool needsRegen;
-}
-
 /// ② タスク作成シート（仕様 §2.1）。[edit] を渡すと編集モード（仕様 §2.3 v1.3）。
-Future<TaskSheetResult?> showTaskSheet(BuildContext context, AppStore store,
+/// 保存したタスクを返す（キャンセルは null）。
+Future<Task?> showTaskSheet(BuildContext context, AppStore store,
     {Task? edit}) {
-  return showModalBottomSheet<TaskSheetResult>(
+  return showModalBottomSheet<Task>(
     context: context,
     isScrollControlled: true,
     backgroundColor: AdhtColors.bg,
@@ -43,6 +34,8 @@ class _TaskSheetState extends State<_TaskSheet> {
       TextEditingController(text: widget.edit?.title ?? '');
   late BrainType? _brainType = widget.edit?.brainType;
   late Priority? _priority = widget.edit?.priority;
+  // 期限なし（v1.7）。ON の間も _deadline は保持し、OFF に戻すと復帰する
+  late bool _noDeadline = widget.edit != null && !widget.edit!.hasDeadline;
   late DateTime _deadline =
       widget.edit?.deadline ?? DateTime.now().add(const Duration(days: 1));
 
@@ -60,24 +53,23 @@ class _TaskSheetState extends State<_TaskSheet> {
   void _save() {
     final title = _titleController.text.trim();
     if (widget.edit != null) {
-      final needsRegen = widget.store.editTask(
+      widget.store.editTask(
         widget.edit!,
         title: title,
         brainType: _brainType!,
         priority: _priority!,
-        deadline: _deadline,
+        deadline: _noDeadline ? null : _deadline,
       );
-      Navigator.pop(
-          context, TaskSheetResult(task: widget.edit!, needsRegen: needsRegen));
+      Navigator.pop(context, widget.edit!);
       return;
     }
     final task = widget.store.addTask(
       title: title,
       brainType: _brainType!,
       priority: _priority!,
-      deadline: _deadline,
+      deadline: _noDeadline ? null : _deadline,
     );
-    Navigator.pop(context, TaskSheetResult(task: task, needsRegen: true));
+    Navigator.pop(context, task);
   }
 
   Future<void> _pickDate() async {
@@ -197,31 +189,54 @@ class _TaskSheetState extends State<_TaskSheet> {
                   ],
                 ],
               ),
-              _formLabel('期限'),
-              GestureDetector(
-                onTap: _pickDate,
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AdhtColors.card,
-                    borderRadius: BorderRadius.circular(12),
+              // v1.7: 期限は任意。「期限なし」ON で日付入力を無効化
+              _formLabel('期限', required: false),
+              Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: _noDeadline ? null : _pickDate,
+                      child: Opacity(
+                        opacity: _noDeadline ? 0.35 : 1,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: AdhtColors.card,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            '${_deadline.year}/${_deadline.month}/${_deadline.day}',
+                            style: const TextStyle(fontSize: 15),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  child: Text(
-                    '${_deadline.year}/${_deadline.month}/${_deadline.day}',
-                    style: const TextStyle(fontSize: 15),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: () => setState(() => _noDeadline = !_noDeadline),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: _noDeadline
+                            ? const Color(0xFFF0F0F5)
+                            : AdhtColors.card,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _noDeadline
+                              ? AdhtColors.muted
+                              : Colors.transparent,
+                          width: 2,
+                        ),
+                      ),
+                      child: const Text('期限なし',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Center(
-                child: Text(
-                  isEdit
-                      ? 'タイトルかタイプを変えると、最初の一歩を作り直します'
-                      : '保存すると、AIが着手の入口を A・B・C の3つ提案します',
-                  style:
-                      const TextStyle(fontSize: 12, color: AdhtColors.muted),
-                ),
+                ],
               ),
               const SizedBox(height: 8),
             ],
@@ -231,7 +246,7 @@ class _TaskSheetState extends State<_TaskSheet> {
     );
   }
 
-  Widget _formLabel(String text) {
+  Widget _formLabel(String text, {bool required = true}) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
       child: Row(
@@ -241,12 +256,14 @@ class _TaskSheetState extends State<_TaskSheet> {
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                   color: AdhtColors.muted)),
-          const SizedBox(width: 4),
-          const Text('必須',
-              style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AdhtColors.red)),
+          if (required) ...[
+            const SizedBox(width: 4),
+            const Text('必須',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AdhtColors.red)),
+          ],
         ],
       ),
     );

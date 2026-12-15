@@ -97,7 +97,8 @@ class PriorityBadge extends StatelessWidget {
       dense: dense);
 }
 
-/// 期限バッジ。v1.6: コンパクト表示に合わせて「残N日」形式に短縮
+/// 期限バッジ。v1.6: コンパクト表示に合わせて「残N日」形式に短縮。
+/// v1.7: 期限なしは「期限なし」（dense の2行コンパクトカードでは「無期限」）
 class DeadlineBadge extends StatelessWidget {
   const DeadlineBadge(this.task, {super.key, this.dense = false});
   final Task task;
@@ -105,6 +106,12 @@ class DeadlineBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!task.hasDeadline) {
+      return AdhtBadge(dense ? '無期限' : '期限なし',
+          background: const Color(0xFFF0F0F5),
+          foreground: AdhtColors.muted,
+          dense: dense);
+    }
     final d = task.daysLeft;
     if (d < 0) {
       return AdhtBadge('超過${-d}日',

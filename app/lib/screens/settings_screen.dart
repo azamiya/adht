@@ -7,14 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../models/task.dart';
+import '../signing_expiry.dart';
 import '../store/app_store.dart';
 import '../ui/style.dart';
 
 /// アプリのバージョン（SemVer 2.0.0、仕様書とメジャー.マイナーを揃える。pubspec.yaml と同期）
-const String kAppVersion = '1.6.0';
+const String kAppVersion = '2.2.0';
 
-/// ⑥ 設定: 口調・ブリーフィング時刻・JSONインポート/エクスポート（仕様 §2.4）
+/// ④ 設定: JSONインポート/エクスポート（仕様 §2.4）とバージョン表示。
+/// v2.0: 口調・ブリーフィング時刻の設定は廃止。
+/// v2.1: 署名の有効期限と残り日数を表示（仕様 §2.7）。
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.store});
 
@@ -24,8 +26,65 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   final _ioController = TextEditingController();
+
+  /// 署名期限（仕様 §2.7）。取れない環境では null のまま → 項目を出さない
+  SigningStatus? _signing;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadSigning();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 前面に戻ったら残り日数・許可状態を取り直す
+    if (state == AppLifecycleState.resumed) _loadSigning();
+  }
+
+  Future<void> _loadSigning() async {
+    final status = await SigningStatus.load();
+    if (mounted) setState(() => _signing = status);
+  }
+
+  Widget _signingGroup(SigningStatus s) {
+    const wd = ['月', '火', '水', '木', '金', '土', '日'];
+    final e = s.expiry;
+    final time = '${e.hour}:${e.minute.toString().padLeft(2, '0')}';
+    final date = '${e.month}/${e.day}(${wd[e.weekday - 1]}) $time';
+    return _group(
+      label: '署名の有効期限',
+      children: [
+        const SizedBox(height: 8),
+        Text(s.expired ? '$date に切れました' : '$date まで',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 2),
+        Text(
+          s.expired
+              ? '実機ビルドで入れ直してください'
+              : s.daysLeft == 0
+                  // 期限日当日。iOS は 0 のバッジを表示できないので、バッジは消えている
+                  ? 'あと 0 日（今日 $time に切れます。今日中に入れ直してください）'
+                  : s.badgeAllowed
+                      ? 'あと ${s.daysLeft} 日（アイコンのバッジにも表示中）'
+                      : 'あと ${s.daysLeft} 日',
+          style: const TextStyle(fontSize: 12.5, color: AdhtColors.muted),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          s.badgeAllowed
+              ? 'アプリアイコンのバッジに残り日数を表示します。バッジが消えた日（あと 0 日）が、入れ直さないといけない日です（バナー・音は出しません）'
+              : 'アイコンのバッジは通知の許可が無いため表示されません。iPhone の 設定 > 通知 > Adht で「バッジ」をオンにすると表示されます',
+          style: const TextStyle(
+              fontSize: 12, height: 1.6, color: AdhtColors.muted),
+        ),
+      ],
+    );
+  }
   String _ioStatus = '';
   bool _ioError = false;
 
@@ -33,6 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ioController.dispose();
     super.dispose();
   }
@@ -124,58 +184,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Text('設定',
                 style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700)),
           ),
-          _group(
-            label: 'ブリーフィングの口調',
-            children: [
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _toneChip(Tone.gentle, 'やさしめ'),
-                  const SizedBox(width: 8),
-                  _toneChip(Tone.tsukkomi, 'ツッコミ多め'),
-                ],
-              ),
-              const SizedBox(height: 8),
-              const Text('どちらでも、恥をかかせる言い方は絶対にしません（仕様 §2.5）',
-                  style: TextStyle(
-                      fontSize: 12, height: 1.6, color: AdhtColors.muted)),
-            ],
-          ),
-          _group(
-            label: '朝ブリーフィングの時刻',
-            children: [
-              const SizedBox(height: 8),
-              GestureDetector(
-                onTap: () async {
-                  final picked = await showTimePicker(
-                    context: context,
-                    initialTime:
-                        TimeOfDay(hour: store.settings.briefingHour, minute: 0),
-                  );
-                  if (picked != null) {
-                    store.setBriefingHour(picked.hour);
-                    setState(() {});
-                  }
-                },
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF0F0F5),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    '${store.settings.briefingHour.toString().padLeft(2, '0')}:00',
-                    style: const TextStyle(fontSize: 15),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text('通知は朝1回＋期限当日のみ。しつこい通知はしません',
-                  style: TextStyle(
-                      fontSize: 12, height: 1.6, color: AdhtColors.muted)),
-            ],
-          ),
+          if (_signing != null) _signingGroup(_signing!),
           _group(
             label: 'タスクのエクスポート / インポート',
             children: [
@@ -270,33 +279,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Text(label,
             style:
                 const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
-      ),
-    );
-  }
-
-  Widget _toneChip(Tone tone, String label) {
-    final active = store.settings.tone == tone;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () {
-          store.setTone(tone);
-          setState(() {});
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: active ? Colors.white : const Color(0xFFECECF1),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-                color: active ? AdhtColors.accent : Colors.transparent,
-                width: 1.5),
-          ),
-          alignment: Alignment.center,
-          child: Text(label,
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w400)),
-        ),
       ),
     );
   }

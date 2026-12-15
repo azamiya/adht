@@ -3,11 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../ai/ai_client.dart';
-import '../ai/gemini_ai.dart';
-import '../ai/mock_ai.dart';
 import '../models/task.dart';
-import '../secrets.dart';
 
 /// インポート結果
 sealed class ImportResult {
@@ -27,33 +23,20 @@ class ImportError extends ImportResult {
 /// アプリ全体の状態と永続化（ローカルのみ、仕様 §5）。
 /// 保存形式はエクスポートと同じ JSON なので、ストレージ移行にも強い。
 class AppStore extends ChangeNotifier {
-  AppStore(this._prefs, this.ai);
+  AppStore(this._prefs);
 
   static const _tasksKey = 'adht-tasks';
   static const _settingsKey = 'adht-settings';
-  static const _consultKey = 'adht-consult';
+  static const _legacyConsultKey = 'adht-consult'; // v1.x の相談履歴（v2.0 で廃止）
 
   final SharedPreferences _prefs;
-  final AiClient ai;
 
   List<Task> tasks = [];
   AppSettings settings = AppSettings();
 
-  /// AIに相談の会話履歴（仕様 §2.6）
-  List<ChatMessage> consult = [];
-  bool consultTyping = false;
-
-  /// その日のブリーフィング文面（画面出入りで変わりすぎないようキャッシュ）
-  String? _briefingText;
-  bool _briefingLoading = false;
-
   static Future<AppStore> load() async {
     final prefs = await SharedPreferences.getInstance();
-    // キー未設定ならモックで動く（secrets.example.dart 参照）
-    final AiClient ai = geminiApiKey.isNotEmpty
-        ? GeminiAi(apiKey: geminiApiKey)
-        : MockAi();
-    final store = AppStore(prefs, ai);
+    final store = AppStore(prefs);
     try {
       final rawTasks = prefs.getString(_tasksKey);
       if (rawTasks != null) {
@@ -70,39 +53,26 @@ class AppStore extends ChangeNotifier {
         store.settings =
             AppSettings.fromJson(jsonDecode(rawSettings) as Map<String, dynamic>);
       }
-      final rawConsult = prefs.getString(_consultKey);
-      if (rawConsult != null) {
-        store.consult = (jsonDecode(rawConsult) as List)
-            .whereType<Map<String, dynamic>>()
-            .map(ChatMessage.fromJson)
-            .toList();
-      }
     } catch (_) {
       // 破損時はシードに戻す（個人利用・消えてもよい前提、仕様 §7）
       store.tasks = store._seedTasks();
       store._persist();
     }
-    // 提案が未生成のタスクを裏で埋める（シード直後・過去の生成失敗のリトライ）
-    store._fillMissingSuggestions();
+    // v2.0: AI機能の廃止。相談履歴を破棄し、タスクを AI フィールドなしの形で保存し直す
+    await prefs.remove(_legacyConsultKey);
+    store._persist();
     return store;
-  }
-
-  void _fillMissingSuggestions() {
-    for (final t in tasks.where((t) => t.suggestions.isEmpty && !t.isCompleted)) {
-      ai.generateSuggestions(t).then((s) {
-        if (tasks.contains(t)) updateTask(t, (x) => x.suggestions = s);
-      }).catchError((_) {});
-    }
   }
 
   List<Task> _seedTasks() {
     final now = DateTime.now();
-    Task seed(String title, BrainType b, Priority p, int days) {
+    // days == null は期限なし（v1.7）
+    Task seed(String title, BrainType b, Priority p, int? days) {
       return Task(
         title: title,
         brainType: b,
         priority: p,
-        deadline: now.add(Duration(days: days)),
+        deadline: days == null ? null : now.add(Duration(days: days)),
       );
     }
 
@@ -113,6 +83,7 @@ class AppStore extends ChangeNotifier {
       seed('新アプリのアイデアをラフに描く', BrainType.rightBrain, Priority.karui, 4),
       seed('ゴミ出しの準備', BrainType.zatsumu, Priority.karui, 0),
       seed('洗濯物を畳む', BrainType.zatsumu, Priority.futsuu, 1),
+      seed('本棚を整理する', BrainType.zatsumu, Priority.karui, null),
       // 完了タブのデモ用（プロトタイプのシードと対応）
       seed('郵便物を出す', BrainType.zatsumu, Priority.karui, -1)
         ..progress = 100
@@ -124,8 +95,6 @@ class AppStore extends ChangeNotifier {
     _prefs.setString(
         _tasksKey, jsonEncode(tasks.map((t) => t.toJson()).toList()));
     _prefs.setString(_settingsKey, jsonEncode(settings.toJson()));
-    _prefs.setString(
-        _consultKey, jsonEncode(consult.map((m) => m.toJson()).toList()));
   }
 
   void _mutate(void Function() fn) {
@@ -140,7 +109,7 @@ class AppStore extends ChangeNotifier {
     required String title,
     required BrainType brainType,
     required Priority priority,
-    required DateTime deadline,
+    required DateTime? deadline, // null=期限なし（v1.7）
   }) {
     final task = Task(
       title: title,
@@ -160,7 +129,7 @@ class AppStore extends ChangeNotifier {
   }
 
   /// 完了 = 完了タブへ保管（v1.6 で変更。v1.5 までは削除だった。仕様 §2.3）。
-  /// 一覧・ブリーフィングからは消えるが、完了タブから「↩ 戻す」で復帰できる。
+  /// 一覧からは消えるが、完了タブから「↩ 戻す」で復帰できる。
   void completeTask(String id) => _mutate(() {
         final t = taskById(id);
         if (t != null) t.completedAt = DateTime.now();
@@ -180,7 +149,7 @@ class AppStore extends ChangeNotifier {
 
   /* ---------- 並び・抽出 ---------- */
 
-  /// 未完了タスク（v1.6: 一覧・ブリーフィング・相談はこちらを使う）
+  /// 未完了タスク（v1.6: 一覧はこちらを使う）
   List<Task> activeTasks() => tasks.where((t) => !t.isCompleted).toList();
 
   /// 完了タスク（完了が新しい順、v1.6 完了タブ用）
@@ -190,118 +159,64 @@ class AppStore extends ChangeNotifier {
     return list;
   }
 
-  /// 軽い順（軽い→激重）。同じ重さなら期限が近い順。
-  /// 一番軽いものから始めるとエンジンがかかる、という着手優先の並び（v1.3）。
-  List<Task> sorted(Iterable<Task> src) {
+  /// 並び替え（仕様 §2.3）。
+  /// - [TaskSort.priority]（既定）: 軽い順（軽い→激重）。同じ重さなら期限が近い順、
+  ///   期限なしはその中で最後。一番軽いものから始めるとエンジンがかかる（v1.3）。
+  /// - [TaskSort.deadline]（v1.7）: 期限が近い順。期限なしは一番最後。同じ期限なら軽い順。
+  List<Task> sorted(Iterable<Task> src, {TaskSort mode = TaskSort.priority}) {
+    int byWeight(Task a, Task b) =>
+        a.priority.weight.compareTo(b.priority.weight);
+    // 日付単位で比較（daysLeft は期限なしで十分大きい値を返す → 最後に並ぶ）
+    int byDeadline(Task a, Task b) => a.daysLeft.compareTo(b.daysLeft);
     final list = [...src];
     list.sort((a, b) {
-      final byWeight = a.priority.weight.compareTo(b.priority.weight);
-      if (byWeight != 0) return byWeight;
-      return a.deadline.compareTo(b.deadline);
+      final first = mode == TaskSort.deadline ? byDeadline(a, b) : byWeight(a, b);
+      if (first != 0) return first;
+      return mode == TaskSort.deadline ? byWeight(a, b) : byDeadline(a, b);
     });
     return list;
   }
 
-  List<Task> byBrain(BrainType brain) =>
-      sorted(activeTasks().where((t) => t.brainType == brain));
-
-  /// ブリーフィング「今日はこの3つだけ」（仕様 §2.5）
-  /// 選定は緊急度スコア、表示は軽い順（v1.3）。完了タスクは対象外（v1.6）
-  List<Task> briefingPick() {
-    final list = activeTasks();
-    list.sort((a, b) => b.briefingScore.compareTo(a.briefingScore));
-    return sorted(list.take(3).toList());
-  }
-
-  /// ブリーフィング文面。未生成なら null を返しつつ裏で生成を開始する。
-  /// v1.6: 「軽め→重め→応援」の3部構成のため、選抜3件ではなく全未完了タスクを渡す。
-  String? briefingText() {
-    if (activeTasks().isEmpty) return '今日のタスクはありません。ゆっくりどうぞ ☕';
-    if (_briefingText != null) return _briefingText;
-    if (!_briefingLoading) {
-      _briefingLoading = true;
-      ai.briefingMessage(sorted(activeTasks()), settings.tone).then((msg) {
-        _briefingText = msg;
-        _briefingLoading = false;
-        notifyListeners();
-      }).catchError((_) {
-        _briefingLoading = false;
-      });
-    }
-    return null;
-  }
-
-  /// ブリーフィングを作り直す（↻ 更新ボタン、仕様 §2.5 v1.3）
-  void refreshBriefing() {
-    _briefingText = null;
-    _briefingLoading = false;
-    notifyListeners(); // briefingText() が再生成を開始する
-  }
-
-  /* ---------- AIに相談（仕様 §2.6） ---------- */
-
-  Future<void> sendConsult(String text) async {
-    consult.add(ChatMessage(role: 'user', text: text));
-    consultTyping = true;
-    _persist();
-    notifyListeners();
-    try {
-      final reply = await ai.consult(sorted(activeTasks()), settings.tone, text);
-      consult.add(ChatMessage(role: 'ai', text: reply));
-    } finally {
-      consultTyping = false;
-      _persist();
-      notifyListeners();
-    }
-  }
+  /// タスク画面用: 設定中の並び替え（v1.7）で並べる
+  List<Task> byBrain(BrainType brain) => sorted(
+      activeTasks().where((t) => t.brainType == brain),
+      mode: settings.taskSort);
 
   /* ---------- タスク編集（仕様 §2.3 v1.3） ---------- */
 
-  /// タイトル・脳タイプ・Priority・期限を更新。
-  /// タイトルまたは脳タイプが変わったら A・B・C を再生成し、決定もリセットする。
-  /// 戻り値: 提案の再生成が必要になったかどうか。
-  bool editTask(
+  /// タイトル・タイプ・Priority・期限を更新。
+  void editTask(
     Task task, {
     required String title,
     required BrainType brainType,
     required Priority priority,
-    required DateTime deadline,
+    required DateTime? deadline, // null=期限なし（v1.7）
   }) {
-    final needsRegen = task.title != title || task.brainType != brainType;
     _mutate(() {
       task.title = title;
       task.brainType = brainType;
       task.priority = priority;
       task.deadline = deadline;
-      if (needsRegen) {
-        task.firstStep = null;
-        task.suggestions = [];
-      }
     });
-    return needsRegen;
   }
 
   /* ---------- 設定 ---------- */
 
-  void setTone(Tone tone) => _mutate(() {
-        settings.tone = tone;
-        _briefingText = null; // 口調変更は次の文面から反映
-      });
+  /// タスク画面の並び替え（v1.7）。端末に保存し次回起動時も維持
+  void setTaskSort(TaskSort sort) => _mutate(() => settings.taskSort = sort);
 
-  void setBriefingHour(int hour) => _mutate(() => settings.briefingHour = hour);
-
-  void resetToSeed() => _mutate(() {
-        tasks = _seedTasks();
-        _briefingText = null;
-      });
+  void resetToSeed() => _mutate(() => tasks = _seedTasks());
 
   /* ---------- インポート / エクスポート（仕様 §2.4） ---------- */
 
   /// エクスポートJSONの形式バージョン（仕様 §2.4）。
   /// v2: progress（0-100%）追加。
   /// v3: brainType に zatsumu（雑務）、completedAt（完了日時）追加。完了タスクも含めてエクスポート。
-  /// 旧バージョン（v1/v2）のインポートは可（欠けたフィールドはデフォルト補完）。
-  static const exportFormatVersion = 3;
+  /// v4: deadline に null（期限なし）を許容（v1.7）。
+  /// v5: AI機能の廃止（v2.0）に伴い chat / suggestions / firstStep を削除。
+  /// 旧バージョン（v1〜v4）のインポートは可（欠けたフィールドはデフォルト補完、
+  /// 廃止フィールドは読み捨てる）。
+  static const exportFormatVersion = 5;
 
   String exportJson() => const JsonEncoder.withIndent('  ').convert({
         'format': 'adht-tasks',
@@ -361,10 +276,7 @@ class AppStore extends ChangeNotifier {
 
   /// 全置き換えで取り込む
   ImportResult importTasks(List<Task> imported) {
-    _mutate(() {
-      tasks = imported;
-      _briefingText = null;
-    });
+    _mutate(() => tasks = imported);
     return ImportSuccess(imported.length);
   }
 }

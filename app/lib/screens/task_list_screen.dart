@@ -38,6 +38,15 @@ class _TaskListScreenState extends State<TaskListScreen> {
               onChanged: (f) => setState(() => _filter = f),
             ),
           ),
+          // 並び替え（v1.7）。完了タブは「完了が新しい順」固定なので出さない
+          if (_filter != BrainFilter.done)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+              child: _SortToggle(
+                value: store.settings.taskSort,
+                onChanged: store.setTaskSort,
+              ),
+            ),
           Expanded(child: _body()),
         ],
       ),
@@ -50,7 +59,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
     if (store.activeTasks().isEmpty) {
       return const Center(
         child: Text(
-          '🎉\nタスクゼロ！\n「＋」から追加すると、AIが\n着手の入口をA・B・Cの3つ提案します',
+          '🎉\nタスクゼロ！\n「＋」からタスクを追加できます',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 14, height: 1.8, color: AdhtColors.muted),
         ),
@@ -209,6 +218,71 @@ class _SegmentedFilter extends StatelessWidget {
   }
 }
 
+/// 並び替えトグル（仕様 §2.3 v1.7）: Priority順 / 期限順。
+/// 表示領域を削らないよう右寄せの細い1行。
+class _SortToggle extends StatelessWidget {
+  const _SortToggle({required this.value, required this.onChanged});
+
+  final TaskSort value;
+  final ValueChanged<TaskSort> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget seg(TaskSort s) {
+      final active = value == s;
+      return GestureDetector(
+        onTap: () => onChanged(s),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: active ? Colors.white : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            boxShadow: active
+                ? [
+                    BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1)),
+                  ]
+                : null,
+          ),
+          child: Text(
+            s.label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        const Text('並び替え',
+            style: TextStyle(fontSize: 11, color: AdhtColors.muted)),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: const Color(0xFFE3E3E8),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              seg(TaskSort.priority),
+              const SizedBox(width: 2),
+              seg(TaskSort.deadline),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _BrainColumn extends StatelessWidget {
   const _BrainColumn({
     required this.store,
@@ -293,7 +367,7 @@ class _BrainColumn extends StatelessWidget {
 }
 
 /// タスクカード（v1.6: 2行で完結。1行目=タイトル / 2行目=電池・Priority・残N日）。
-/// 完了ポチは廃止 — 完了はタスク詳細かブリーフィングから。
+/// 完了ポチは廃止 — 完了はタスク詳細から。
 /// タイプは列・フィルタで分かるためバッジなし。
 class _TaskCard extends StatelessWidget {
   const _TaskCard({required this.store, required this.task, this.dense = false});

@@ -7,17 +7,7 @@ ADHT（Attention Deficit Hyperactivity Todo）の Flutter アプリ。
 ## 事前準備
 
 1. Flutter SDK（stable）と Xcode をインストールし、`flutter doctor` でエラーがないことを確認する
-2. Gemini API キーを設定する（空のままでもモック AI で動く）
-
-   ```bash
-   cp lib/secrets.example.dart lib/secrets.dart
-   # lib/secrets.dart の geminiApiKey に Google AI Studio で取得したキーを設定
-   ```
-
-   `lib/secrets.dart` は .gitignore 済み。**絶対にコミットしない**。
-   コミット前に `git check-ignore app/lib/secrets.dart` で確認する
-
-3. 依存パッケージを取得する
+2. 依存パッケージを取得する
 
    ```bash
    flutter pub get
@@ -109,7 +99,6 @@ xcrun devicectl device install app --device 00008150-001931640A7B401C build/ios/
 
 | パス | 内容 |
 | --- | --- |
-| lib/ai/ | AI 層。`AiClient` インターフェース、`GeminiAi`（本番）/ `MockAi`（フォールバック） |
 | lib/models/ | データモデル |
 | lib/store/ | 状態管理・永続化 |
 | lib/screens/ | 各画面 |
